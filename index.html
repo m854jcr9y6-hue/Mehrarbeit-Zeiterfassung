@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14251e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Überstundenkonto</title>
+<style>
+:root{color-scheme:light;--bg:#f3f5f3;--card:#fff;--ink:#17231d;--muted:#69766e;--line:#e3e9e4;--green:#176b45;--red:#b33b35}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:560px;margin:auto;padding:22px 16px 48px}
+h1{font-size:25px;margin:6px 0 18px}.sub{color:var(--muted);font-size:13px;margin-top:-12px;margin-bottom:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:12px 0;box-shadow:0 2px 8px #15251a08}
+.eyebrow{font-size:12px;color:var(--muted);font-weight:700;letter-spacing:.07em;text-transform:uppercase}
+.balance{font-size:42px;font-weight:750;letter-spacing:-1.5px;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.green{color:var(--green)}.red{color:var(--red)}.muted{color:var(--muted)}
+label{display:block;font-size:13px;font-weight:650;margin:13px 0 6px}
+input,select{width:100%;padding:13px 12px;border:1px solid #d5ded7;border-radius:11px;background:white;color:var(--ink);font:inherit}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{border:0;border-radius:12px;padding:13px 15px;font:inherit;font-weight:700;cursor:pointer}
+.primary{width:100%;background:#176b45;color:white;margin-top:15px}.secondary{background:#edf2ee;color:#244333}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions button{font-size:13px;padding:10px 12px}
+.entry{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}
+.entry:last-child{border-bottom:0}.entry small{display:block;color:var(--muted);margin-top:3px}
+.amount{font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap}
+.entry-actions{display:flex;gap:5px;margin-top:5px}.entry-actions button{padding:5px 8px;font-size:11px;background:#f0f3f1;color:#405148}
+.monthline{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+.note{font-size:12px;line-height:1.45;color:var(--muted)}
+.empty{text-align:center;padding:22px 8px;color:var(--muted)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#17231d;color:white;padding:11px 16px;border-radius:99px;font-size:13px;display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Überstundenkonto</h1>
+  <div class="sub">Eintragen, Überblick behalten – fertig.</div>
+
+  <section class="card">
+    <div class="eyebrow">Aktueller Stundenstand</div>
+    <div id="balance" class="balance">0,00 Std.</div>
+    <div id="count" class="muted" style="font-size:13px">0 Einträge</div>
+  </section>
+
+  <section class="card">
+    <div style="font-weight:750;font-size:18px">Stunden eintragen</div>
+    <div class="row">
+      <div><label for="date">Datum</label><input id="date" type="date"></div>
+      <div><label for="hours">Stunden (Dezimal)</label><input id="hours" inputmode="decimal" placeholder="z. B. 0,25"></div>
+    </div>
+    <label for="note">Notiz (optional)</label><input id="note" maxlength="80" placeholder="z. B. Freizeitausgleich">
+    <button class="primary" id="save">+ Eintrag speichern</button>
+    <div class="note" style="margin-top:10px">Plus = Überstunden · Minus = Abbau/Minusstunden. Beispiel: 0,25 = 15 Minuten, 1,50 = 1 Stunde 30 Minuten.</div>
+  </section>
+
+  <section class="card">
+    <div style="font-weight:750;font-size:18px;margin-bottom:8px">Monatsübersicht</div>
+    <div id="months"></div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div style="font-weight:750;font-size:18px">Einträge</div>
+      <select id="filter" style="width:auto;max-width:155px;padding:8px;font-size:13px"><option value="all">Alle Monate</option></select>
+    </div>
+    <div id="entries"></div>
+    <div class="actions">
+      <button class="secondary" id="export">CSV exportieren</button>
+      <button class="secondary" id="backup">Datensicherung</button>
+      <button class="secondary" id="restore">Sicherung laden</button>
+      <input id="file" type="file" accept="application/json" hidden>
+    </div>
+    <div class="note" style="margin-top:10px">Deine Daten werden lokal in diesem Browser auf diesem iPhone gespeichert. Exportiere gelegentlich eine Sicherung, besonders vor einem Gerätewechsel oder dem Löschen von Safari-Daten.</div>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+const KEY='stundenkonto_v1';
+let items=[];
+const $=id=>document.getElementById(id);
+const fmt=n=>{let s=(Math.abs(n)).toFixed(2).replace('.',',');return (n>0?'+':n<0?'−':'')+s;};
+const dateNow=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
+const parseHours=s=>Number(String(s).trim().replace(',','.'));
+const dateLabel=s=>{const [y,m,d]=s.split('-');return `${d}.${m}.${y}`};
+const monthKey=s=>s.slice(0,7);
+const monthLabel=s=>{const [y,m]=s.split('-');return new Date(Number(y),Number(m)-1,1).toLocaleDateString('de-DE',{month:'long',year:'numeric'})};
+function toast(t){$('toast').textContent=t;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2200)}
+function persist(){localStorage.setItem(KEY,JSON.stringify(items));render()}
+function total(arr){return arr.reduce((a,x)=>a+x.hours,0)}
+function render(){
+ const sum=total(items);$('balance').textContent=fmt(sum)+' Std.';$('balance').className='balance '+(sum<0?'red':sum>0?'green':'');
+ $('count').textContent=items.length+' Einträge';
+ const groups={};items.forEach(x=>groups[monthKey(x.date)]=(groups[monthKey(x.date)]||0)+x.hours);
+ const keys=Object.keys(groups).sort().reverse();
+ $('months').innerHTML=keys.length?keys.map(k=>`<div class="monthline"><span>${monthLabel(k)}</span><b class="${groups[k]<0?'red':'green'}">${fmt(groups[k])} Std.</b></div>`).join(''):'<div class="empty">Noch keine Einträge vorhanden.</div>';
+ const old=$('filter').value;const opts=['<option value="all">Alle Monate</option>',...keys.map(k=>`<option value="${k}">${monthLabel(k)}</option>`)];
+ $('filter').innerHTML=opts.join('');$('filter').value=keys.includes(old)?old:'all';
+ const shown=items.map((x,i)=>({...x,i})).filter(x=>$('filter').value==='all'||monthKey(x.date)===$('filter').value);
+ $('entries').innerHTML=shown.length?shown.map(x=>`<div class="entry"><div><b>${dateLabel(x.date)}</b>${x.note?`<small>${escapeHtml(x.note)}</small>`:''}<div class="entry-actions"><button data-edit="${x.id}">Bearbeiten</button><button data-delete="${x.id}">Löschen</button></div></div><div class="amount ${x.hours<0?'red':'green'}">${fmt(x.hours)} Std.</div></div>`).join(''):'<div class="empty">Für diese Auswahl gibt es keine Einträge.</div>';
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('date').value=dateNow();
+$('save').onclick=()=>{
+ const n=parseHours($('hours').value);
+ if(!$('date').value||!$('hours').value.trim()||!Number.isFinite(n)||n===0){toast('Bitte Datum und eine Zahl ungleich 0 eingeben.');return}
+ const editId=$('save').dataset.edit;
+ const item={id:editId||String(Date.now())+'_'+Math.random().toString(36).slice(2),date:$('date').value,hours:n,note:$('note').value.trim()};
+ if(editId){items=items.map(x=>x.id===editId?item:x);delete $('save').dataset.edit;$('save').textContent='+ Eintrag speichern'}
+ else items.push(item);
+ items.sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));persist();$('hours').value='';$('note').value='';$('date').value=dateNow();toast('Eintrag gespeichert.');
+};
+$('entries').onclick=e=>{
+ const id=e.target.dataset.edit||e.target.dataset.delete;if(!id)return;
+ if(e.target.dataset.edit){const x=items.find(a=>a.id===id);$('date').value=x.date;$('hours').value=String(x.hours).replace('.',',');$('note').value=x.note||'';$('save').dataset.edit=id;$('save').textContent='Änderung speichern';window.scrollTo({top:0,behavior:'smooth'});}
+ if(e.target.dataset.delete&&confirm('Diesen Eintrag wirklich löschen?')){items=items.filter(a=>a.id!==id);persist();toast('Eintrag gelöscht.')}
+};
+$('filter').onchange=render;
+$('export').onclick=()=>{
+ const rows=[['Datum','Stunden','Notiz'],...items.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[x.date,String(x.hours).replace('.',','),x.note||''])];
+ const csv='\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\r\n');
+ download(new Blob([csv],{type:'text/csv;charset=utf-8'}),'ueberstunden.csv');toast('CSV wurde erstellt.');
+};
+function download(blob,name){const a=document.createElement('a');const u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1500)}
+$('backup').onclick=()=>download(new Blob([JSON.stringify({version:1,items},null,2)],{type:'application/json'}),'ueberstunden-sicherung.json');
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items)||!d.items.every(x=>x.id&&x.date&&Number.isFinite(x.hours)))throw Error();if(confirm('Vorhandene Einträge durch die Sicherung ersetzen?')){items=d.items;persist();toast('Sicherung geladen.')}}catch{toast('Die Datei ist keine gültige Sicherung.')}e.target.value=''};
+try{const raw=localStorage.getItem(KEY);if(raw){const parsed=JSON.parse(raw);if(Array.isArray(parsed))items=parsed}}catch{}
+items.sort((a,b)=>b.date.localeCompare(a.date));render();
+</script>
+<script>if ("serviceWorker" in navigator) window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));</script>
+</body>
+</html>
